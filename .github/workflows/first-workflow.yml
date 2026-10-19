@@ -1,0 +1,17 @@
+name: My First Workflow
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Display a message
+        run: echo "Hello! My GitHub workflow is working!"
+
+      - name: Display the current date
+        run: date
