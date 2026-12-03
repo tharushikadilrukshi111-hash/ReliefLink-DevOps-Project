@@ -1,0 +1,27 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Environment files
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Development outputs
+coverage
+dist
+*.log
+
+# Version control
+.git
+.github
+
+# Editor configuration
+.vscode
+.idea
+
+# Archives
+*.tar
+*.tar.gz
+*.zip
