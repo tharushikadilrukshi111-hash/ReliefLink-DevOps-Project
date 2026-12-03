@@ -1,14 +1,19 @@
-
-version: '3.8'
-services:
+ services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     ports:
       - "3000:3000"
+    restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
       - "80:80"
     depends_on:
       - backend
+    restart: unless-stopped
+
