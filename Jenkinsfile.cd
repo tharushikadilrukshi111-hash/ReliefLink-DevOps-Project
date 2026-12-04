@@ -1,0 +1,186 @@
+pipeline {
+
+    agent {
+        label 'rootless-docker'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 15, unit: 'MINUTES')
+    }
+
+    environment {
+
+        PROJECT_REPO = '/home/user/ReliefLink-DevOps-Project/ReliefLink-DevOps-Project'
+
+        CANDIDATE_PATH = '/home/user/Downloads/release-candidate.tsv'
+    }
+
+    stages {
+
+        stage('CD Environment Verification') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "========== CD ENVIRONMENT =========="
+
+                    whoami
+                    hostname
+
+                    docker --version
+                    docker compose version
+                    docker context show
+
+                    docker info --format \
+                        '{{json .SecurityOptions}}' \
+                        | grep rootless
+
+                    python3 --version
+
+                    echo "PASS: CD environment verified"
+                '''
+            }
+        }
+
+        stage('Select CI Release') {
+
+            steps {
+
+                dir('official-project-cd') {
+
+                    deleteDir()
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+test -s "$CANDIDATE_PATH"
+
+cp "$CANDIDATE_PATH" release-candidate.tsv
+
+test "$(wc -l < release-candidate.tsv)" -eq 1
+
+read -r REVISION TAG FRONTEND_ID BACKEND_ID \
+    < release-candidate.tsv
+
+echo "========== SELECTED RELEASE =========="
+
+echo "Source revision: $REVISION"
+echo "Release tag: $TAG"
+echo "Frontend ID: $FRONTEND_ID"
+echo "Backend ID: $BACKEND_ID"
+
+git -C "$PROJECT_REPO" cat-file -e "${REVISION}^{commit}"
+
+echo "PASS: CI release selected"
+'''
+                }
+            }
+        }
+
+        stage('Prepare CD Implementation') {
+
+            steps {
+
+                dir('official-project-cd') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+CD_REVISION="$(git -C "$PROJECT_REPO" rev-parse HEAD)"
+
+echo "CD implementation revision: $CD_REVISION"
+
+git -C "$PROJECT_REPO" archive "$CD_REVISION" \
+    Jenkinsfile.cd scripts/cd-local.sh | tar -x
+
+test -f Jenkinsfile.cd
+
+test -f scripts/cd-local.sh
+
+bash -n scripts/cd-local.sh
+
+echo "PASS: CD implementation prepared"
+'''
+                }
+            }
+        }
+
+        stage('Validate CD Pipeline') {
+
+            steps {
+
+                dir('official-project-cd') {
+
+                    script {
+
+                        if (!validateDeclarativePipeline(
+                            path: 'Jenkinsfile.cd'
+                        )) {
+                            error('CD Jenkinsfile validation failed')
+                        }
+
+                        echo 'PASS: Jenkinsfile.cd validation'
+                    }
+                }
+            }
+        }
+
+        stage('Deploy and Verify Staging') {
+
+            steps {
+
+                dir('official-project-cd') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+bash scripts/cd-local.sh \
+    "$PROJECT_REPO" \
+    release-candidate.tsv \
+    | tee cd-deployment-report.txt
+'''
+                }
+            }
+        }
+
+        stage('Archive Deployment Evidence') {
+
+            steps {
+
+                archiveArtifacts(
+                    artifacts: 'official-project-cd/release-candidate.tsv,official-project-cd/cd-deployment-report.txt',
+                    fingerprint: true
+                )
+
+                echo 'PASS: CD deployment evidence archived'
+            }
+        }
+    }
+
+    post {
+
+        success {
+
+            echo 'SUCCESS: ReliefLink CD pipeline passed'
+
+            echo 'SUCCESS: Local staging deployment verified'
+        }
+
+        failure {
+
+            echo 'FAILURE: Review CD deployment logs'
+        }
+
+        always {
+
+            echo 'Deployment target: Local staging rehearsal'
+
+            echo 'ReliefLink CD execution completed'
+        }
+    }
+}
