@@ -186,5 +186,59 @@ python3 "$ROOT/scripts/smoke-test.py" \
     "$ENV_FILE"
 
 echo "======================================"
+
+if [[ -n "${RELEASE_REVISION:-}" ]]; then
+
+    echo "========== AUTOMATED RELEASE VERSIONING =========="
+
+    if [[ ! "$RELEASE_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+        echo "FAIL: Invalid Git revision"
+        exit 1
+    fi
+
+    RELEASE_TAG="git-${RELEASE_REVISION}-${PROJECT#relieflink-ci-}"
+
+    for SERVICE in frontend backend; do
+
+        SOURCE_IMAGE="${PROJECT}-${SERVICE}:latest"
+        TARGET_IMAGE="relieflink-release-${SERVICE}:${RELEASE_TAG}"
+
+        SOURCE_ID="$(docker image inspect \
+            --format '{{.Id}}' "$SOURCE_IMAGE")"
+
+        if docker image inspect "$TARGET_IMAGE" >/dev/null 2>&1; then
+
+            EXISTING_ID="$(docker image inspect \
+                --format '{{.Id}}' "$TARGET_IMAGE")"
+
+            if [[ "$EXISTING_ID" != "$SOURCE_ID" ]]; then
+                echo "FAIL: Conflicting release tag"
+                exit 1
+            fi
+
+        else
+
+            docker tag "$SOURCE_IMAGE" "$TARGET_IMAGE"
+
+        fi
+
+        TARGET_ID="$(docker image inspect \
+            --format '{{.Id}}' "$TARGET_IMAGE")"
+
+        if [[ "$SOURCE_ID" != "$TARGET_ID" ]]; then
+            echo "FAIL: Release image identity mismatch"
+            exit 1
+        fi
+
+        echo "PASS: Verified release image $TARGET_IMAGE"
+        echo "Image ID: $TARGET_ID"
+
+    done
+
+    echo "Release tag: $RELEASE_TAG"
+    echo "PASS: Automated image versioning completed"
+
+fi
+
 echo "SUCCESS: ALL CI TESTS PASSED"
 echo "======================================"
