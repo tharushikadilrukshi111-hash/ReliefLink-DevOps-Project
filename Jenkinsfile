@@ -83,7 +83,7 @@ pipeline {
             steps {
 
                 sh '''
-                    RELEASE_REVISION="$(git rev-parse HEAD)" bash scripts/ci-verify.sh
+                    bash scripts/ci-release.sh "$(git rev-parse HEAD)"
                 '''
             }
         }
