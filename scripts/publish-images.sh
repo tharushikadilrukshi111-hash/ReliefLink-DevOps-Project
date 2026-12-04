@@ -190,7 +190,7 @@ for SERVICE in frontend backend; do
     ' "$TEMP_DIR/${SERVICE}-push.log" | tail -n 1)"
 
     REMOTE_DIGEST="$(dk buildx imagetools inspect "$TARGET" \
-        | awk '$1 == "Digest:" {print $2; exit}')"
+        | awk '$1 == "Digest:" && !seen++ {print $2}')"
 
     if [[ ! "$REMOTE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
 
@@ -199,7 +199,7 @@ for SERVICE in frontend backend; do
 
     fi
 
-    if [[ "$REMOTE_DIGEST" != "$PUSH_DIGEST" ]]; then
+    if [[ "$REMOTE_DIGEST" != "$PUSH_DIGEST" || "$REMOTE_DIGEST" != "$EXPECTED_ID" ]]; then
 
         echo "FAIL: Remote digest verification"
         exit 1

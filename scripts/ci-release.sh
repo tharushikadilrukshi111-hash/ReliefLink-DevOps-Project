@@ -44,10 +44,48 @@ fi
 
 TAG="${TAGS[0]}"
 
-bash "$ROOT/scripts/registry-plan.sh" \
+CI_PROJECT="relieflink-ci-${TAG##*-}"
+
+echo "========== VERIFY CI CLEANUP =========="
+
+CONTAINERS="$(docker ps -aq \
+    --filter "label=com.docker.compose.project=$CI_PROJECT")"
+
+NETWORKS="$(docker network ls -q \
+    --filter "label=com.docker.compose.project=$CI_PROJECT")"
+
+VOLUMES="$(docker volume ls -q \
+    --filter "label=com.docker.compose.project=$CI_PROJECT")"
+
+if [[ -n "$CONTAINERS" || -n "$NETWORKS" || -n "$VOLUMES" ]]; then
+    echo "FAIL: Temporary CI resources remain"
+    exit 1
+fi
+
+echo "PASS: CI resource cleanup verified"
+
+PUBLISH_IMAGES=0 bash "$ROOT/scripts/publish-images.sh" \
     "$REVISION" \
     "$TAG" \
     "${IMAGE_IDS[0]}" \
     "${IMAGE_IDS[1]}"
+
+if [[ -n "${RELEASE_CANDIDATE:-}" ]]; then
+
+    if [[ -e "$RELEASE_CANDIDATE" ]]; then
+        echo "FAIL: Release candidate already exists"
+        exit 1
+    fi
+
+    printf '%s\t%s\t%s\t%s\n' \
+        "$REVISION" \
+        "$TAG" \
+        "${IMAGE_IDS[0]}" \
+        "${IMAGE_IDS[1]}" \
+        > "$RELEASE_CANDIDATE"
+
+    echo "PASS: Release candidate manifest generated"
+
+fi
 
 echo "SUCCESS: Registry release preparation completed"
