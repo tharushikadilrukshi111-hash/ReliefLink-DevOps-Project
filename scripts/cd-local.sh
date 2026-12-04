@@ -147,6 +147,22 @@ test -f "$SOURCE/docker-compose.yml"
 test ! -e "$SOURCE/.env"
 test ! -e "$SOURCE/backend/.env"
 
+echo "========== DATABASE FILE PERMISSIONS =========="
+
+test -f "$SOURCE/database/schema.sql"
+test -f "$SOURCE/database/seed.sql"
+
+chmod 644 \
+    "$SOURCE/database/schema.sql" \
+    "$SOURCE/database/seed.sql"
+
+stat -c '%a %n' \
+    "$SOURCE/database/schema.sql" \
+    "$SOURCE/database/seed.sql"
+
+echo "PASS: Database initialization files prepared"
+
+
 unset DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD
 unset DB_ROOT_PASSWORD JWT_SECRET JWT_EXPIRES_IN
 unset ADMIN_PASSWORD CLIENT_ORIGIN FRONTEND_PORT
@@ -195,7 +211,29 @@ echo "========== DEPLOY TESTED RELEASE =========="
 
 STARTED=1
 
-dc up -d --no-build --pull never
+
+if dc up -d --no-build --pull never; then
+
+    echo "PASS: Staging container startup"
+
+else
+
+    RESULT=$?
+
+    echo "========== STAGING STARTUP DIAGNOSTICS =========="
+
+    dc ps -a || true
+
+    echo "========== MYSQL ERROR LOGS =========="
+
+    dc logs --no-color --tail=100 db || true
+
+    echo "========== MYSQL STARTUP FAILED =========="
+
+    exit "$RESULT"
+
+fi
+
 
 dc ps -a
 
