@@ -1,27 +1,42 @@
-name: ReliefLink Docker CI
+name: ReliefLink Docker Integration CI
 
 on:
   push:
-    branches:
-      - main
-      - master
-
   pull_request:
     branches:
       - main
-      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  docker-build:
-    name: Build and Validate Docker Images
+  integration-test:
+
+    name: Build and Test ReliefLink
+
     runs-on: ubuntu-latest
 
+    timeout-minutes: 20
+
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Validate Docker Compose configuration
-        run: docker compose config -q
+      - name: Checkout source code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      - name: Build Docker images
-        run: docker compose build
+      - name: Verify CI environment
+        run: |
+          docker --version
+          docker compose version
+          python3 --version
+          openssl version
+
+      - name: Validate test scripts
+        run: |
+          bash -n scripts/ci-verify.sh
+
+      - name: Run complete integration pipeline
+        run: |
+          bash scripts/ci-verify.sh
