@@ -96,7 +96,7 @@ CD_REVISION="$(git -C "$PROJECT_REPO" rev-parse HEAD)"
 echo "CD implementation revision: $CD_REVISION"
 
 git -C "$PROJECT_REPO" archive "$CD_REVISION" \
-    Jenkinsfile.cd scripts/cd-local.sh | tar -x
+    Jenkinsfile.cd scripts/cd-local.sh infrastructure/azure-vm | tar -x
 
 test -f Jenkinsfile.cd
 
@@ -127,6 +127,68 @@ echo "PASS: CD implementation prepared"
                         echo 'PASS: Jenkinsfile.cd validation'
                     }
                 }
+            }
+        }
+
+        stage('Terraform Infrastructure Validation') {
+
+            steps {
+
+                dir('official-project-cd') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+export TF_IN_AUTOMATION=1
+export TF_INPUT=0
+
+TF_DIR="$PWD/infrastructure/azure-vm"
+
+test -f "$TF_DIR/main.tf"
+test -f "$TF_DIR/versions.tf"
+test -f "$TF_DIR/.terraform.lock.hcl"
+
+{
+    echo "========== TERRAFORM VERSION =========="
+
+    terraform version
+
+    echo "========== TERRAFORM FORMAT CHECK =========="
+
+    terraform -chdir="$TF_DIR" fmt -check -recursive
+
+    echo "PASS: Terraform formatting"
+
+    echo "========== TERRAFORM INIT =========="
+
+    terraform -chdir="$TF_DIR" init -backend=false -input=false -lockfile=readonly -no-color
+
+    echo "PASS: Terraform initialization"
+
+    echo "========== TERRAFORM VALIDATE =========="
+
+    terraform -chdir="$TF_DIR" validate -no-color
+
+    echo "PASS: Terraform configuration validated"
+
+    echo "========== TERRAFORM PROVIDERS =========="
+
+    terraform -chdir="$TF_DIR" providers
+
+    echo "Cloud provisioning: Not performed"
+
+    echo "SUCCESS: Terraform infrastructure verification"
+
+} 2>&1 | tee terraform-validation-report.txt
+'''
+                }
+
+                archiveArtifacts(
+                    artifacts: 'official-project-cd/terraform-validation-report.txt',
+                    fingerprint: true
+                )
+
+                echo 'PASS: Terraform validation evidence archived'
             }
         }
 
