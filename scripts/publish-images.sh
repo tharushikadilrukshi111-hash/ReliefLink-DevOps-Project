@@ -199,14 +199,32 @@ for SERVICE in frontend backend; do
 
     fi
 
-    if [[ "$REMOTE_DIGEST" != "$PUSH_DIGEST" || "$REMOTE_DIGEST" != "$EXPECTED_ID" ]]; then
+    if [[ "$REMOTE_DIGEST" != "$PUSH_DIGEST" ]]; then
 
         echo "FAIL: Remote digest verification"
         exit 1
 
     fi
 
-    echo "PASS: $SERVICE image published"
+    
+    echo "========== VERIFY PUBLISHED IMAGE =========="
+
+    dk pull "${REPOSITORY}@${REMOTE_DIGEST}"
+
+    PULLED_ID="$(dk image inspect \
+        --format '{{.Id}}' \
+        "${REPOSITORY}@${REMOTE_DIGEST}")"
+
+    if [[ "$PULLED_ID" != "$EXPECTED_ID" ]]; then
+
+        echo "FAIL: Pulled image identity mismatch"
+        exit 1
+
+    fi
+
+    echo "PASS: Published image identity verified"
+
+echo "PASS: $SERVICE image published"
     echo "PASS: Remote digest verified"
     echo "Digest: $REMOTE_DIGEST"
 
