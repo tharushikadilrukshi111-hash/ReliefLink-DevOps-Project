@@ -11,11 +11,19 @@ pipeline {
         timeout(time: 15, unit: 'MINUTES')
     }
 
+    parameters {
+        string(
+            name: 'CI_BUILD_NUMBER',
+            defaultValue: '',
+            description: 'Source ReliefLink-CI build number'
+        )
+    }
+
     environment {
 
         PROJECT_REPO = '/home/user/ReliefLink-DevOps-Project/ReliefLink-DevOps-Project'
 
-        CANDIDATE_PATH = '/home/user/Downloads/release-candidate.tsv'
+        RELEASE_ROOT = '/home/user/jenkins-releases'
     }
 
     stages {
@@ -58,9 +66,20 @@ pipeline {
                     sh '''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-test -s "$CANDIDATE_PATH"
+if [[ ! "$CI_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+    echo "FAIL: Invalid CI build number"
+    exit 1
+fi
 
-cp "$CANDIDATE_PATH" release-candidate.tsv
+SOURCE="$RELEASE_ROOT/ci-$CI_BUILD_NUMBER/release-candidate.tsv"
+
+test -s "$SOURCE"
+
+cp "$SOURCE" release-candidate.tsv
+
+cmp "$SOURCE" release-candidate.tsv
+
+echo "PASS: Artifact retrieved from CI build #$CI_BUILD_NUMBER"
 
 test "$(wc -l < release-candidate.tsv)" -eq 1
 
@@ -91,7 +110,14 @@ echo "PASS: CI release selected"
                     sh '''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-CD_REVISION="$(git -C "$PROJECT_REPO" rev-parse HEAD)"
+read -r CD_REVISION RELEASE_TAG FRONTEND_ID BACKEND_ID < release-candidate.tsv
+
+if [[ ! "$CD_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "FAIL: Invalid source revision"
+    exit 1
+fi
+
+git -C "$PROJECT_REPO" cat-file -e "${CD_REVISION}^{commit}"
 
 echo "CD implementation revision: $CD_REVISION"
 
