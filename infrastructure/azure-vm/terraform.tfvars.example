@@ -1,0 +1,12 @@
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "REPLACE_WITH_APPROVED_RESOURCE_GROUP"
+
+project_name   = "relieflink-devops"
+vm_size        = "Standard_B2s"
+admin_username = "reliefadmin"
+
+ssh_public_key  = "REPLACE_WITH_AUTHORIZED_SSH_PUBLIC_KEY"
+ssh_source_cidr = "192.0.2.10/32"
+
+vnet_address_space    = "10.80.0.0/16"
+subnet_address_prefix = "10.80.1.0/24"

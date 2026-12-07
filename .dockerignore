@@ -1,0 +1,43 @@
+# Version control
+.git
+.github
+
+# Dependencies
+node_modules
+**/node_modules
+
+# Build outputs
+dist
+**/dist
+coverage
+**/coverage
+
+# Environment files and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Logs and archives
+*.log
+**/*.log
+*.tar
+*.tar.gz
+*.zip
+
+# Terraform local files
+.terraform
+**/.terraform
+*.tfstate
+*.tfstate.*
+**/*.tfstate
+**/*.tfstate.*
+
+# Editor configuration
+.vscode
+.idea
+
+# Backend and database are not required
+# for the frontend image build
+backend
+database
