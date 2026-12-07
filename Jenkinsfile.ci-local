@@ -1,0 +1,300 @@
+pipeline {
+
+    agent {
+        label 'rootless-docker'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 25, unit: 'MINUTES')
+    }
+
+    environment {
+
+        PROJECT_REPO = '/home/user/ReliefLink-DevOps-Project/ReliefLink-DevOps-Project'
+
+        SOURCE_BRANCH = 'feature/docker-integration-ravindu'
+
+        CI_FRONTEND_PORT = '18082'
+
+        REGISTRY_NAMESPACE = 'tharushika2003'
+    }
+
+    stages {
+
+        stage('Environment Verification') {
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+echo "========== CI ENVIRONMENT =========="
+
+whoami
+hostname
+
+git --version
+java -version
+docker --version
+docker compose version
+docker buildx version
+
+test "$(docker context show)" = "rootless"
+
+docker info --format '{{json .SecurityOptions}}' \
+    | grep rootless
+
+python3 --version
+openssl version
+
+echo "PASS: CI environment verified"
+'''
+            }
+        }
+
+        stage('Prepare Official Source') {
+
+            steps {
+
+                dir('official-project-ci') {
+
+                    deleteDir()
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+REVISION="$(git -C "$PROJECT_REPO" \
+    rev-parse --verify "refs/heads/${SOURCE_BRANCH}^{commit}")"
+
+echo "========== SOURCE REVISION =========="
+
+echo "Branch: $SOURCE_BRANCH"
+echo "Commit: $REVISION"
+
+if git -C "$PROJECT_REPO" ls-tree -r --name-only "$REVISION" \
+    | grep -E '(^|/)[.]env$'; then
+
+    echo "FAIL: Tracked environment file detected"
+    exit 1
+
+fi
+
+git -C "$PROJECT_REPO" archive "$REVISION" | tar -x
+
+printf '%s\\n' "$REVISION" > source-revision.txt
+
+test -f Jenkinsfile
+test -f Dockerfile
+test -f backend/Dockerfile
+test -f docker-compose.yml
+
+test -f scripts/ci-verify.sh
+test -f scripts/ci-release.sh
+test -f scripts/smoke-test.py
+test -f scripts/registry-plan.sh
+test -f scripts/publish-images.sh
+
+test ! -e .env
+test ! -e backend/.env
+
+echo "PASS: Official committed source prepared"
+
+echo "PASS: Development credentials excluded"
+'''
+                }
+            }
+        }
+
+        stage('Validate CI Pipeline') {
+
+            steps {
+
+                dir('official-project-ci') {
+
+                    script {
+
+                        if (!validateDeclarativePipeline(
+                            path: 'Jenkinsfile'
+                        )) {
+
+                            error('Jenkinsfile validation failed')
+                        }
+
+                        echo 'PASS: Jenkinsfile validation'
+                    }
+                }
+            }
+        }
+
+        stage('Validate Test Scripts') {
+
+            steps {
+
+                dir('official-project-ci') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+bash -n scripts/ci-verify.sh
+
+bash -n scripts/ci-release.sh
+
+bash -n scripts/registry-plan.sh
+
+bash -n scripts/publish-images.sh
+
+python3 -c 'import ast; ast.parse(open("scripts/smoke-test.py").read())'
+
+echo "PASS: All CI scripts validated"
+'''
+                }
+            }
+        }
+
+        stage('Build Test and Prepare Release') {
+
+            steps {
+
+                dir('official-project-ci') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+REVISION="$(cat source-revision.txt)"
+
+echo "========== BUILD AND TEST =========="
+
+RELEASE_CANDIDATE="$PWD/release-candidate.tsv" \
+    bash scripts/ci-release.sh "$REVISION" \
+    2>&1 | tee ci-test-report.txt
+'''
+                }
+            }
+        }
+
+        stage('Verify Release Candidate') {
+
+            steps {
+
+                dir('official-project-ci') {
+
+                    sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+test -s release-candidate.tsv
+
+test "$(wc -l < release-candidate.tsv)" -eq 1
+
+read -r REVISION TAG FRONTEND_ID BACKEND_ID \
+    < release-candidate.tsv
+
+test "$REVISION" = "$(cat source-revision.txt)"
+
+PUBLISH_IMAGES=0 bash scripts/publish-images.sh \
+    "$REVISION" \
+    "$TAG" \
+    "$FRONTEND_ID" \
+    "$BACKEND_ID"
+
+echo "========== VERIFIED RELEASE =========="
+
+cat release-candidate.tsv
+
+echo "PASS: Release candidate verified"
+
+echo "DRY RUN: No remote images published"
+'''
+                }
+            }
+        }
+
+        stage('Archive CI Evidence') {
+
+            steps {
+
+                archiveArtifacts(
+                    artifacts: 'official-project-ci/release-candidate.tsv,official-project-ci/ci-test-report.txt,official-project-ci/source-revision.txt',
+                    fingerprint: true
+                )
+
+                echo 'PASS: CI artifacts archived'
+            }
+        }
+    }
+
+        post {
+
+        success {
+
+            echo 'SUCCESS: ReliefLink CI pipeline passed'
+
+            dir('official-project-ci') {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+umask 077
+
+RELEASE_ROOT="/home/user/jenkins-releases"
+RELEASE_DIR="$RELEASE_ROOT/ci-$BUILD_NUMBER"
+
+test -s release-candidate.tsv
+test -d "$RELEASE_ROOT"
+
+test "$(wc -l < release-candidate.tsv)" -eq 1
+
+read -r REVISION TAG FRONTEND_ID BACKEND_ID < release-candidate.tsv
+
+test "$REVISION" = "$(cat source-revision.txt)"
+
+mkdir "$RELEASE_DIR"
+
+install -m 600 release-candidate.tsv "$RELEASE_DIR/release-candidate.tmp"
+
+mv "$RELEASE_DIR/release-candidate.tmp" "$RELEASE_DIR/release-candidate.tsv"
+
+cmp release-candidate.tsv "$RELEASE_DIR/release-candidate.tsv"
+
+echo "PASS: Shared release artifact created"
+echo "PASS: Release artifact integrity verified"
+echo "CI build: $BUILD_NUMBER"
+echo "Source revision: $REVISION"
+echo "Release tag: $TAG"
+'''
+            }
+
+            echo "Triggering ReliefLink-CD from CI build #${env.BUILD_NUMBER}"
+
+            build(
+                job: 'ReliefLink-CD',
+                parameters: [
+                    string(
+                        name: 'CI_BUILD_NUMBER',
+                        value: env.BUILD_NUMBER
+                    )
+                ],
+                wait: false
+            )
+
+            echo 'PASS: CD pipeline automatically scheduled'
+        }
+
+        failure {
+
+            echo 'FAILURE: CI pipeline failed'
+            echo 'FAILURE: Deployment must not proceed'
+        }
+
+        always {
+
+            echo 'Registry publishing: Dry run only'
+            echo 'ReliefLink CI execution completed'
+        }
+    }
+}
+       
+}
+}
