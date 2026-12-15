@@ -37,7 +37,7 @@ pipeline {
         )
 
         string(
-            name: 'VM_SIZE',
+            name: 'AZURE_VM_SIZE',
             defaultValue: 'Standard_B2als_v2',
             description: 'Azure VM size'
         )
@@ -192,7 +192,7 @@ umask 077
 cat > "$TF/terraform.tfvars" <<EOF
 subscription_id     = "$SUBSCRIPTION"
 resource_group_name = "${AZURE_RESOURCE_GROUP:-relieflink-rg}"
-vm_size             = "${VM_SIZE:-Standard_B2als_v2}"
+vm_size             = "${AZURE_VM_SIZE:-Standard_B2als_v2}"
 ssh_public_key      = "$(cat "$WORK/ssh/id_ed25519.pub")"
 ssh_source_cidr     = "$MY_IP/32"
 EOF
