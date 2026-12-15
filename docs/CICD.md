@@ -6,7 +6,7 @@ flowchart LR
   GH -->|webhook / poll| C1
 
   subgraph CI["CI - Jenkins (Jenkinsfile)"]
-    C1[Checkout] --> C2[Verify] --> C3[Build Docker images] --> C4[Test with MySQL] --> C5[Push images]
+    C1[Checkout] --> C2[Verify] --> C3[Build images: frontend, backend, database] --> C4[Test with MySQL] --> C5[Push images]
   end
 
   C5 -->|docker push| DH[(Docker Hub)]
@@ -17,7 +17,7 @@ flowchart LR
   end
 
   subgraph AZ["Azure - relieflink-rg"]
-    NET[VNet + NSG + Public IP] --- VM[Ubuntu VM: frontend + backend + MySQL]
+    NET[VNet + NSG + Public IP] --- VM[Ubuntu VM: frontend + backend + database]
   end
 
   D2 -->|provisions| NET

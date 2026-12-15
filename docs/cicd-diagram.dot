@@ -13,14 +13,14 @@ digraph ReliefLinkCICD {
         node [fillcolor="white", color="#1E88E5"];
         c1 [label=<<B>1. Checkout</B><BR/><FONT POINT-SIZE="11">git clone source</FONT>>];
         c2 [label=<<B>2. Verify</B><BR/><FONT POINT-SIZE="11">tools &amp; scripts</FONT>>];
-        c3 [label=<<B>3. Build Images</B><BR/><FONT POINT-SIZE="11">React + Nginx frontend<BR/>Node/Express backend</FONT>>];
-        c4 [label=<<B>4. Test</B><BR/><FONT POINT-SIZE="11">docker compose + MySQL<BR/>smoke &amp; health tests</FONT>>];
+        c3 [label=<<B>3. Build Images</B><BR/><FONT POINT-SIZE="11">React + Nginx frontend<BR/>Node/Express backend<BR/>MySQL database</FONT>>];
+        c4 [label=<<B>4. Test</B><BR/><FONT POINT-SIZE="11">integration, smoke &amp;<BR/>database init tests</FONT>>];
         c5 [label=<<B>5. Push</B><BR/><FONT POINT-SIZE="11">tag git-&lt;commit&gt;</FONT>>];
         c1 -> c2 -> c3 -> c4 -> c5;
         {rank=same; c1; c2; c3; c4; c5;}
     }
 
-    hub [label=<<B>Docker Hub</B><BR/><FONT POINT-SIZE="11">tharushika2003/<BR/>relieflink-devops-frontend<BR/>relieflink-devops-backend</FONT>>, shape=cylinder, fillcolor="#E1F5FE", color="#0288D1"];
+    hub [label=<<B>Docker Hub</B><BR/><FONT POINT-SIZE="11">tharushika2003/<BR/>relieflink-devops-frontend<BR/>relieflink-devops-backend<BR/>relieflink-devops-database</FONT>>, shape=cylinder, fillcolor="#E1F5FE", color="#0288D1"];
 
     subgraph cluster_cd {
         label=<<B>CD Pipeline — Jenkins (Jenkinsfile.cd-azure)</B>>; fontsize=16; style="rounded,filled"; fillcolor="#E8F5E9"; color="#43A047"; penwidth=2; margin=16;
@@ -41,7 +41,7 @@ digraph ReliefLinkCICD {
             label=<<B>Ubuntu 24.04 VM</B>>; fontsize=13; style="rounded,dashed"; color="#0078D4"; fillcolor="#FFFDF5"; margin=12;
             fe [label=<<B>frontend</B><BR/><FONT POINT-SIZE="11">Nginx :80</FONT>>];
             be [label=<<B>backend</B><BR/><FONT POINT-SIZE="11">Express :5000</FONT>>];
-            db [label=<<B>MySQL 8.4</B><BR/><FONT POINT-SIZE="11">persistent volume</FONT>>, shape=cylinder];
+            db [label=<<B>database</B><BR/><FONT POINT-SIZE="11">MySQL 8.4 + schema<BR/>persistent volume</FONT>>, shape=cylinder];
             fe -> be [label="/api, /socket.io"];
             be -> db;
             {rank=same; fe; be; db;}

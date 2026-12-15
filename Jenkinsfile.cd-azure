@@ -110,20 +110,27 @@ def get(url):
     with urllib.request.urlopen(url, timeout=20) as r:
         return json.load(r)
 
+SERVICES = ("frontend", "backend", "database")
+
+def has_tag(service, t):
+    try:
+        get(f"{hub}/{ns}/relieflink-devops-{service}/tags/{t}")
+        return True
+    except urllib.error.HTTPError:
+        return False
+
 if not tag:
     data = get(f"{hub}/{ns}/relieflink-devops-frontend/tags?page_size=25&ordering=last_updated")
     tags = [t["name"] for t in data["results"] if re.fullmatch(r"git-[0-9a-f]{40}-[0-9a-f]{10}", t["name"])]
-    if not tags:
-        sys.exit("FAIL: No published release tag found on Docker Hub")
-    tag = tags[0]
+    tag = next((t for t in tags if all(has_tag(s, t) for s in SERVICES)), "")
+    if not tag:
+        sys.exit("FAIL: No release on Docker Hub has frontend, backend and database images. Run the CI job with PUBLISH_RELEASE first.")
 
 if not re.fullmatch(r"git-[0-9a-f]{40}-[0-9a-f]{10}", tag):
     sys.exit("FAIL: Invalid release tag format")
 
-for service in ("frontend", "backend"):
-    try:
-        get(f"{hub}/{ns}/relieflink-devops-{service}/tags/{tag}")
-    except urllib.error.HTTPError:
+for service in SERVICES:
+    if not has_tag(service, tag):
         sys.exit(f"FAIL: {service} image tag {tag} is not on Docker Hub")
     print(f"PASS: docker.io/{ns}/relieflink-devops-{service}:{tag}")
 

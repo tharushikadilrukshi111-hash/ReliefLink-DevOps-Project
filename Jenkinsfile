@@ -123,6 +123,55 @@ pipeline {
             }
         }
 
+        stage('Build and Test Database Image') {
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+read -r REVISION TAG FRONTEND_ID BACKEND_ID < release-candidate.tsv
+
+DB_IMAGE="relieflink-release-database:$TAG"
+
+echo "========== BUILD DATABASE IMAGE =========="
+
+docker build --pull \
+    --label "org.opencontainers.image.revision=$REVISION" \
+    -t "$DB_IMAGE" database/
+
+echo "========== TEST DATABASE IMAGE =========="
+
+NAME="relieflink-db-ci-$BUILD_NUMBER"
+PW="$(openssl rand -hex 16)"
+
+cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+docker run -d --name "$NAME" \
+    -e MYSQL_DATABASE=crisisbridge \
+    -e MYSQL_USER=ci_test \
+    -e MYSQL_PASSWORD="$PW" \
+    -e MYSQL_RANDOM_ROOT_PASSWORD=yes \
+    "$DB_IMAGE" >/dev/null
+
+for i in $(seq 1 60); do
+    if docker exec -e MYSQL_PWD="$PW" "$NAME" \
+        mysql --protocol=TCP -h 127.0.0.1 -u ci_test crisisbridge \
+        -e "SELECT COUNT(*) FROM users" >/dev/null 2>&1; then
+        echo "PASS: Database image created schema and seed data"
+        exit 0
+    fi
+    sleep 3
+done
+
+echo "FAIL: Database image did not initialise"
+docker logs --tail 60 "$NAME" || true
+exit 1
+'''
+            }
+        }
+
         stage('Publish Approved Release') {
 
             when {
@@ -176,6 +225,42 @@ bash scripts/publish-images.sh \
     "$TAG" \
     "$FRONTEND_ID" \
     "$BACKEND_ID"
+'''
+                }
+
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-creds',
+                    usernameVariable: 'REGISTRY_USER',
+                    passwordVariable: 'REGISTRY_TOKEN'
+                )]) {
+
+                    sh '''#!/usr/bin/env bash
+set +x
+set -Eeuo pipefail
+
+read -r REVISION TAG FRONTEND_ID BACKEND_ID < release-candidate.tsv
+
+SOURCE="relieflink-release-database:$TAG"
+TARGET="docker.io/${REGISTRY_NAMESPACE}/relieflink-devops-database:$TAG"
+
+ENDPOINT="$(docker context inspect rootless --format '{{.Endpoints.docker.Host}}')"
+CFG="$(mktemp -d)"
+trap 'rm -rf "$CFG"' EXIT
+printf '{}\\n' > "$CFG/config.json"
+
+dk() { docker --config "$CFG" --host "$ENDPOINT" "$@"; }
+
+echo "========== PUBLISHING database =========="
+
+printf '%s' "$REGISTRY_TOKEN" | dk login docker.io --username "$REGISTRY_USER" --password-stdin
+unset REGISTRY_TOKEN
+
+dk tag "$SOURCE" "$TARGET"
+dk push "$TARGET"
+
+printf 'database\\t%s\\t%s\\t%s\\n' "$REVISION" "$TAG" "$TARGET" >> release.tsv
+
+echo "PASS: Database image published as $TARGET"
 '''
                 }
 

@@ -1,6 +1,6 @@
 # ReliefLink production stack for the Azure VM.
 # Ansible copies this file to /opt/relieflink and runs it.
-# No images are built here: frontend and backend are pulled from Docker Hub
+# No images are built here: frontend, backend and database are pulled from Docker Hub
 # using the exact release tag that the CI pipeline published.
 
 services:
@@ -67,7 +67,7 @@ services:
     restart: unless-stopped
 
   db:
-    image: mysql:8.4
+    image: "docker.io/${REGISTRY_NAMESPACE}/relieflink-devops-database:${IMAGE_TAG}"
 
     environment:
       MYSQL_DATABASE: ${DB_NAME}
@@ -78,8 +78,6 @@ services:
 
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
 
     healthcheck:
       test:
