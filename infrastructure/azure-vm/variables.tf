@@ -22,7 +22,7 @@ variable "project_name" {
 variable "vm_size" {
   description = "Approved Azure VM size"
   type        = string
-  default     = "Standard_B2s"
+  default     = "Standard_B2als_v2"
 }
 
 variable "admin_username" {

@@ -38,7 +38,7 @@ pipeline {
 
         string(
             name: 'VM_SIZE',
-            defaultValue: 'Standard_B2s',
+            defaultValue: 'Standard_B2als_v2',
             description: 'Azure VM size'
         )
 
@@ -90,7 +90,7 @@ echo "PASS: CD tools verified"
 
         stage('Resolve Release Image') {
 
-            when { expression { params.ACTION == 'deploy' } }
+            when { expression { (params.ACTION ?: 'deploy') == 'deploy' } }
 
             steps {
 
@@ -181,7 +181,7 @@ if [[ -z "$SUBSCRIPTION" ]]; then
     SUBSCRIPTION="$(az account show --query id -o tsv)"
 fi
 
-if [[ "$ACTION" == "deploy" ]]; then
+if [[ "${ACTION:-deploy}" == "deploy" ]]; then
     MY_IP="$(curl -fsS https://api.ipify.org)"
     echo "$MY_IP" > "$WORK/last-ssh-source-ip"
 else
@@ -191,15 +191,15 @@ fi
 umask 077
 cat > "$TF/terraform.tfvars" <<EOF
 subscription_id     = "$SUBSCRIPTION"
-resource_group_name = "$AZURE_RESOURCE_GROUP"
-vm_size             = "$VM_SIZE"
+resource_group_name = "${AZURE_RESOURCE_GROUP:-relieflink-rg}"
+vm_size             = "${VM_SIZE:-Standard_B2als_v2}"
 ssh_public_key      = "$(cat "$WORK/ssh/id_ed25519.pub")"
 ssh_source_cidr     = "$MY_IP/32"
 EOF
 
 terraform -chdir="$TF" init -input=false -no-color
 
-if [[ "$ACTION" == "destroy" ]]; then
+if [[ "${ACTION:-deploy}" == "destroy" ]]; then
     terraform -chdir="$TF" destroy -auto-approve -no-color
     echo "PASS: Azure resources destroyed"
     exit 0
@@ -220,7 +220,7 @@ echo "PASS: Azure infrastructure provisioned at $(cat vm-ip.txt)"
 
         stage('Ansible Deploy to Azure VM') {
 
-            when { expression { params.ACTION == 'deploy' } }
+            when { expression { (params.ACTION ?: 'deploy') == 'deploy' } }
 
             steps {
 
@@ -250,7 +250,7 @@ ansible-playbook -i inventory.ini ansible/deploy.yml 2>&1 | tee ansible-deploy-r
 
         stage('Verify Public Deployment') {
 
-            when { expression { params.ACTION == 'deploy' } }
+            when { expression { (params.ACTION ?: 'deploy') == 'deploy' } }
 
             steps {
 
@@ -284,7 +284,7 @@ echo "PASS: Backend API and MySQL healthy"
 
         success {
             script {
-                if (params.ACTION == 'deploy') {
+                if ((params.ACTION ?: 'deploy') == 'deploy') {
                     archiveArtifacts(
                         artifacts: 'release-tag.txt,terraform-outputs.txt,ansible-deploy-report.txt,deployment-summary.txt',
                         fingerprint: true
