@@ -45,9 +45,9 @@ PDF version: [CICD-diagram.pdf](CICD-diagram.pdf)
 
 | Item | Result |
 |------|--------|
-| CI build | `ReliefLink-CI` #8 — SUCCESS (13 smoke tests ×2, WebSocket, persistence, DB image test) |
-| Release tag | `git-f4bdc102130b127deab7a403b8010f1979721c93-006614f29d` |
-| CD build | `ReliefLink-CD-Azure` #9 — SUCCESS, started automatically by `ReliefLink-CI` #8 |
+| CI build | `ReliefLink-CI` #9 — SUCCESS (13 smoke tests ×2, WebSocket, persistence, DB image test) |
+| Release tag | `git-934e537a44e6124fc79ee4728a18b934469776a8-223b6313f2` |
+| CD build | `ReliefLink-CD-Azure` #10 — SUCCESS, started automatically by `ReliefLink-CI` #9 |
 | Azure | Resource group `relieflink-rg` (East Asia), VM `relieflink-devops-vm` (`Standard_B2als_v2`, Ubuntu 24.04) |
 | Ansible | `ok=14 changed=7 failed=0` |
 | Health check | `{"ok":true,"database":"connected"}` |
