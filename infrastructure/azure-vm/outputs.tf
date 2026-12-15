@@ -27,3 +27,13 @@ output "vm_principal_id" {
   description = "Managed identity principal for future registry permissions"
   value       = azurerm_linux_virtual_machine.relieflink.identity[0].principal_id
 }
+
+output "application_url" {
+  description = "Public ReliefLink application URL"
+  value       = "http://${azurerm_public_ip.relieflink.ip_address}"
+}
+
+output "admin_username" {
+  description = "Linux administrator used by Ansible"
+  value       = var.admin_username
+}

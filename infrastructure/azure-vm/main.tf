@@ -43,6 +43,18 @@ resource "azurerm_network_security_group" "relieflink" {
     destination_address_prefix = "*"
   }
 
+  security_rule {
+    name                       = "AllowPublicHTTP"
+    priority                   = 1010
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "80"
+    source_address_prefix      = "Internet"
+    destination_address_prefix = "*"
+  }
+
   tags = local.common_tags
 }
 

@@ -194,6 +194,29 @@ bash scripts/publish-images.sh \
             echo 'SUCCESS: ReliefLink CI completed'
 
             echo 'SUCCESS: Release preparation verified'
+
+            script {
+
+                // Hand the published release to the Azure CD pipeline
+                if (params.PUBLISH_RELEASE && fileExists('release-candidate.tsv')) {
+
+                    def releaseTag = readFile('release-candidate.tsv').trim().split(/\s+/)[1]
+
+                    echo "Triggering ReliefLink-CD-Azure with release ${releaseTag}"
+
+                    try {
+                        build(
+                            job: 'ReliefLink-CD-Azure',
+                            parameters: [
+                                string(name: 'IMAGE_TAG', value: releaseTag)
+                            ],
+                            wait: false
+                        )
+                    } catch (err) {
+                        echo "WARNING: Could not trigger ReliefLink-CD-Azure: ${err}"
+                    }
+                }
+            }
         }
 
         failure {

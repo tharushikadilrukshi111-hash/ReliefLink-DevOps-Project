@@ -1,0 +1,152 @@
+# ReliefLink CD: configure the Azure VM created by Terraform and deploy
+# the release images that the CI pipeline pushed to Docker Hub.
+#
+# Run by Jenkinsfile.cd-azure:
+#   ansible-playbook -i inventory.ini ansible/deploy.yml
+#
+# Required environment variables:
+#   IMAGE_TAG               Docker Hub release tag (git-<commit>-<id>)
+# Optional environment variables:
+#   REGISTRY_NAMESPACE      Docker Hub namespace (default: tharushika2003)
+#   RELIEFLINK_SECRETS_DIR  Where generated secrets are kept on the
+#                           Jenkins machine (default: ~/relieflink-azure/secrets)
+
+- name: Deploy ReliefLink to the Azure VM
+  hosts: relieflink
+  become: true
+  gather_facts: false
+
+  vars:
+    app_dir: /opt/relieflink
+    project_root: "{{ playbook_dir }}/.."
+
+    image_tag: "{{ lookup('ansible.builtin.env', 'IMAGE_TAG') }}"
+    registry_namespace: "{{ lookup('ansible.builtin.env', 'REGISTRY_NAMESPACE') | default('tharushika2003', true) }}"
+
+    secrets_dir: "{{ lookup('ansible.builtin.env', 'RELIEFLINK_SECRETS_DIR') | default(lookup('ansible.builtin.env', 'HOME') ~ '/relieflink-azure/secrets', true) }}"
+
+    # Generated once on the Jenkins machine and reused on every deployment,
+    # so the MySQL volume keeps working. Never committed to Git.
+    db_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/db_password length=32 chars=ascii_letters,digits') }}"
+    db_root_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/db_root_password length=32 chars=ascii_letters,digits') }}"
+    jwt_secret: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/jwt_secret length=64 chars=ascii_letters,digits') }}"
+    admin_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/admin_password length=24 chars=ascii_letters,digits') }}"
+
+  pre_tasks:
+
+    - name: Check that a release tag was supplied
+      ansible.builtin.assert:
+        that:
+          - image_tag | length > 0
+          - image_tag is match('^git-[0-9a-f]{40}-[0-9a-f]{10}$')
+        fail_msg: "IMAGE_TAG must be a published CI release tag (git-<commit>-<id>)"
+
+    - name: Wait for the new VM to accept SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Wait for cloud-init to finish first boot
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+  tasks:
+
+    - name: Install Docker Engine and the Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - curl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Start Docker and enable it at boot
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create the application directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ app_dir }}"
+        - "{{ app_dir }}/database"
+
+    - name: Copy the production Compose file
+      ansible.builtin.copy:
+        src: "{{ project_root }}/deploy/azure/docker-compose.azure.yml"
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    - name: Copy the database schema and seed data
+      ansible.builtin.copy:
+        src: "{{ project_root }}/database/{{ item }}"
+        dest: "{{ app_dir }}/database/{{ item }}"
+        mode: "0644"
+      loop:
+        - schema.sql
+        - seed.sql
+
+    - name: Write the runtime environment file
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+        content: |
+          REGISTRY_NAMESPACE={{ registry_namespace }}
+          IMAGE_TAG={{ image_tag }}
+          DB_NAME=crisisbridge
+          DB_USER=relieflink_app
+          DB_PASSWORD={{ db_password }}
+          DB_ROOT_PASSWORD={{ db_root_password }}
+          JWT_SECRET={{ jwt_secret }}
+          JWT_EXPIRES_IN=8h
+          ADMIN_PASSWORD={{ admin_password }}
+          CLIENT_ORIGIN=http://{{ ansible_host }}
+      no_log: true
+
+    - name: Pull the release images from Docker Hub
+      ansible.builtin.command:
+        cmd: docker compose pull
+        chdir: "{{ app_dir }}"
+      register: pull_result
+      changed_when: "'Pulled' in pull_result.stderr or 'Pulled' in pull_result.stdout"
+
+    - name: Start or update the ReliefLink stack
+      ansible.builtin.command:
+        cmd: docker compose up -d --remove-orphans
+        chdir: "{{ app_dir }}"
+      changed_when: true
+
+    - name: Wait until the API reports a healthy database
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/api/health"
+        return_content: true
+      register: health
+      until:
+        - health.status == 200
+        - health.json is defined
+        - health.json.ok | default(false)
+        - health.json.database | default('') == 'connected'
+      retries: 40
+      delay: 6
+
+    - name: Show running containers
+      ansible.builtin.command:
+        cmd: docker compose ps
+        chdir: "{{ app_dir }}"
+      register: compose_ps
+      changed_when: false
+
+    - name: Deployment summary
+      ansible.builtin.debug:
+        msg:
+          - "Release deployed: {{ image_tag }}"
+          - "Application URL: http://{{ ansible_host }}"
+          - "{{ compose_ps.stdout_lines }}"

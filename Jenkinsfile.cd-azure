@@ -1,0 +1,307 @@
+// ReliefLink CD pipeline: Docker Hub release -> Terraform (Azure VM) -> Ansible deploy
+//
+// Jenkins job: ReliefLink-CD-Azure  (Pipeline script from SCM, Script Path: Jenkinsfile.cd-azure)
+// Triggered automatically by the CI job after a release is published,
+// or run by hand with "Build with Parameters".
+
+pipeline {
+
+    agent {
+        label 'rootless-docker'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 45, unit: 'MINUTES')
+    }
+
+    parameters {
+
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '',
+            description: 'Docker Hub release tag to deploy. Leave empty to use the newest published release.'
+        )
+
+        string(
+            name: 'AZURE_RESOURCE_GROUP',
+            defaultValue: 'relieflink-rg',
+            description: 'Existing Azure resource group (create it once with az group create)'
+        )
+
+        string(
+            name: 'AZURE_SUBSCRIPTION_ID',
+            defaultValue: '',
+            description: 'Leave empty to use the subscription from az login'
+        )
+
+        string(
+            name: 'VM_SIZE',
+            defaultValue: 'Standard_B2s',
+            description: 'Azure VM size'
+        )
+
+        choice(
+            name: 'ACTION',
+            choices: ['deploy', 'destroy'],
+            description: 'deploy = create/update VM and app, destroy = delete the VM resources (save credits)'
+        )
+    }
+
+    environment {
+
+        REGISTRY_NAMESPACE = 'tharushika2003'
+
+        TF_IN_AUTOMATION = '1'
+        TF_INPUT = '0'
+
+        ANSIBLE_HOST_KEY_CHECKING = 'False'
+        ANSIBLE_FORCE_COLOR = '0'
+    }
+
+    stages {
+
+        stage('CD Tool Verification') {
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+whoami
+terraform version
+ansible-playbook --version | head -n 1
+az version --output table
+
+ACCOUNT="$(az account show --query name -o tsv)" || {
+    echo "FAIL: Azure CLI is not logged in for user $(whoami). Run: az login --use-device-code"
+    exit 1
+}
+
+echo "Azure subscription: $ACCOUNT"
+echo "PASS: CD tools verified"
+'''
+            }
+        }
+
+        stage('Resolve Release Image') {
+
+            when { expression { params.ACTION == 'deploy' } }
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+python3 - "$REGISTRY_NAMESPACE" "${IMAGE_TAG:-}" <<'PY'
+import json, re, sys, urllib.request, urllib.error
+
+ns, tag = sys.argv[1], sys.argv[2].strip()
+hub = "https://hub.docker.com/v2/repositories"
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return json.load(r)
+
+if not tag:
+    data = get(f"{hub}/{ns}/relieflink-devops-frontend/tags?page_size=25&ordering=last_updated")
+    tags = [t["name"] for t in data["results"] if re.fullmatch(r"git-[0-9a-f]{40}-[0-9a-f]{10}", t["name"])]
+    if not tags:
+        sys.exit("FAIL: No published release tag found on Docker Hub")
+    tag = tags[0]
+
+if not re.fullmatch(r"git-[0-9a-f]{40}-[0-9a-f]{10}", tag):
+    sys.exit("FAIL: Invalid release tag format")
+
+for service in ("frontend", "backend"):
+    try:
+        get(f"{hub}/{ns}/relieflink-devops-{service}/tags/{tag}")
+    except urllib.error.HTTPError:
+        sys.exit(f"FAIL: {service} image tag {tag} is not on Docker Hub")
+    print(f"PASS: docker.io/{ns}/relieflink-devops-{service}:{tag}")
+
+open("release-tag.txt", "w").write(tag + "\\n")
+print(f"Selected release: {tag}")
+PY
+'''
+            }
+        }
+
+        stage('Prepare SSH Key') {
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+umask 077
+
+WORK="$HOME/relieflink-azure"
+mkdir -p "$WORK/ssh" "$WORK/secrets" "$WORK/terraform"
+
+if [[ ! -f "$WORK/ssh/id_ed25519" ]]; then
+    ssh-keygen -q -t ed25519 -N "" -C "relieflink-jenkins" -f "$WORK/ssh/id_ed25519"
+    echo "Created deployment SSH key"
+fi
+
+echo "PASS: Deployment SSH key ready"
+'''
+            }
+        }
+
+        stage('Terraform Provision Azure') {
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+WORK="$HOME/relieflink-azure"
+TF="$WORK/terraform"
+
+# Terraform state is kept in $TF (outside the workspace) so later runs update
+# the same VM instead of creating a new one.
+cp infrastructure/azure-vm/*.tf infrastructure/azure-vm/.terraform.lock.hcl "$TF/"
+
+SUBSCRIPTION="${AZURE_SUBSCRIPTION_ID:-}"
+if [[ -z "$SUBSCRIPTION" ]]; then
+    SUBSCRIPTION="$(az account show --query id -o tsv)"
+fi
+
+if [[ "$ACTION" == "deploy" ]]; then
+    MY_IP="$(curl -fsS https://api.ipify.org)"
+    echo "$MY_IP" > "$WORK/last-ssh-source-ip"
+else
+    MY_IP="$(cat "$WORK/last-ssh-source-ip" 2>/dev/null || curl -fsS https://api.ipify.org)"
+fi
+
+umask 077
+cat > "$TF/terraform.tfvars" <<EOF
+subscription_id     = "$SUBSCRIPTION"
+resource_group_name = "$AZURE_RESOURCE_GROUP"
+vm_size             = "$VM_SIZE"
+ssh_public_key      = "$(cat "$WORK/ssh/id_ed25519.pub")"
+ssh_source_cidr     = "$MY_IP/32"
+EOF
+
+terraform -chdir="$TF" init -input=false -no-color
+
+if [[ "$ACTION" == "destroy" ]]; then
+    terraform -chdir="$TF" destroy -auto-approve -no-color
+    echo "PASS: Azure resources destroyed"
+    exit 0
+fi
+
+terraform -chdir="$TF" validate -no-color
+terraform -chdir="$TF" plan -out=tfplan -no-color
+terraform -chdir="$TF" apply -auto-approve -no-color tfplan
+
+terraform -chdir="$TF" output -raw public_ip_address > vm-ip.txt
+terraform -chdir="$TF" output -raw admin_username > vm-user.txt
+terraform -chdir="$TF" output -no-color | tee terraform-outputs.txt
+
+echo "PASS: Azure infrastructure provisioned at $(cat vm-ip.txt)"
+'''
+            }
+        }
+
+        stage('Ansible Deploy to Azure VM') {
+
+            when { expression { params.ACTION == 'deploy' } }
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+WORK="$HOME/relieflink-azure"
+
+VM_IP="$(cat vm-ip.txt)"
+VM_USER="$(cat vm-user.txt)"
+
+cat > inventory.ini <<EOF
+[relieflink]
+$VM_IP ansible_user=$VM_USER ansible_ssh_private_key_file=$WORK/ssh/id_ed25519 ansible_python_interpreter=/usr/bin/python3
+EOF
+
+export IMAGE_TAG="$(cat release-tag.txt)"
+export RELIEFLINK_SECRETS_DIR="$WORK/secrets"
+
+ansible-playbook -i inventory.ini ansible/deploy.yml 2>&1 | tee ansible-deploy-report.txt
+'''
+            }
+        }
+
+        stage('Verify Public Deployment') {
+
+            when { expression { params.ACTION == 'deploy' } }
+
+            steps {
+
+                sh '''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# User-level tools from scripts/setup-cd-tools.sh (no sudo needed)
+export PATH="$HOME/relieflink-tools/venv/bin:$HOME/.local/bin:$PATH"
+
+VM_IP="$(cat vm-ip.txt)"
+
+curl -fsS -o /dev/null "http://$VM_IP/"
+echo "PASS: Frontend reachable at http://$VM_IP/"
+
+HEALTH="$(curl -fsS "http://$VM_IP/api/health")"
+echo "$HEALTH"
+echo "$HEALTH" | grep -q '"database":"connected"'
+echo "PASS: Backend API and MySQL healthy"
+
+{
+    echo "Release: $(cat release-tag.txt)"
+    echo "Application URL: http://$VM_IP"
+    echo "Health: $HEALTH"
+} | tee deployment-summary.txt
+'''
+            }
+        }
+    }
+
+    post {
+
+        success {
+            script {
+                if (params.ACTION == 'deploy') {
+                    archiveArtifacts(
+                        artifacts: 'release-tag.txt,terraform-outputs.txt,ansible-deploy-report.txt,deployment-summary.txt',
+                        fingerprint: true
+                    )
+                    echo "SUCCESS: ReliefLink deployed to Azure at http://${readFile('vm-ip.txt').trim()}"
+                } else {
+                    echo 'SUCCESS: Azure resources destroyed'
+                }
+            }
+        }
+
+        failure {
+            echo 'FAILURE: Review the Terraform and Ansible logs above'
+        }
+
+        always {
+            echo 'ReliefLink Azure CD execution completed'
+        }
+    }
+}

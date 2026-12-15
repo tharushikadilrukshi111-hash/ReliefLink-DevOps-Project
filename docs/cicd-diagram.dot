@@ -1,0 +1,64 @@
+digraph ReliefLinkCICD {
+    graph [rankdir=TB, fontname="Helvetica", fontsize=26, labelloc=t, pad=0.5, nodesep=0.35, ranksep=0.6,
+           label=<<B>ReliefLink CI/CD Pipeline</B><BR/><FONT POINT-SIZE="15" COLOR="#555555">GitHub → Jenkins → Docker Hub → Terraform → Azure VM → Ansible</FONT>>,
+           bgcolor="white", newrank=true];
+    node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=13, penwidth=1.4, margin="0.18,0.10"];
+    edge  [fontname="Helvetica", fontsize=11, color="#444444", penwidth=1.5, arrowsize=0.9];
+
+    dev    [label=<<B>Developer</B><BR/><FONT POINT-SIZE="11">git commit &amp; push</FONT>>, fillcolor="#ECEFF1", color="#607D8B"];
+    github [label=<<B>GitHub</B><BR/><FONT POINT-SIZE="11">ReliefLink-DevOps-Project<BR/>main branch</FONT>>, fillcolor="#ECEFF1", color="#24292F"];
+
+    subgraph cluster_ci {
+        label=<<B>CI Pipeline — Jenkins (Jenkinsfile)</B>>; fontsize=16; style="rounded,filled"; fillcolor="#E3F2FD"; color="#1E88E5"; penwidth=2; margin=16;
+        node [fillcolor="white", color="#1E88E5"];
+        c1 [label=<<B>1. Checkout</B><BR/><FONT POINT-SIZE="11">git clone source</FONT>>];
+        c2 [label=<<B>2. Verify</B><BR/><FONT POINT-SIZE="11">tools &amp; scripts</FONT>>];
+        c3 [label=<<B>3. Build Images</B><BR/><FONT POINT-SIZE="11">React + Nginx frontend<BR/>Node/Express backend</FONT>>];
+        c4 [label=<<B>4. Test</B><BR/><FONT POINT-SIZE="11">docker compose + MySQL<BR/>smoke &amp; health tests</FONT>>];
+        c5 [label=<<B>5. Push</B><BR/><FONT POINT-SIZE="11">tag git-&lt;commit&gt;</FONT>>];
+        c1 -> c2 -> c3 -> c4 -> c5;
+        {rank=same; c1; c2; c3; c4; c5;}
+    }
+
+    hub [label=<<B>Docker Hub</B><BR/><FONT POINT-SIZE="11">tharushika2003/<BR/>relieflink-devops-frontend<BR/>relieflink-devops-backend</FONT>>, shape=cylinder, fillcolor="#E1F5FE", color="#0288D1"];
+
+    subgraph cluster_cd {
+        label=<<B>CD Pipeline — Jenkins (Jenkinsfile.cd-azure)</B>>; fontsize=16; style="rounded,filled"; fillcolor="#E8F5E9"; color="#43A047"; penwidth=2; margin=16;
+        node [fillcolor="white", color="#43A047"];
+        d1 [label=<<B>1. Resolve Release</B><BR/><FONT POINT-SIZE="11">image tag from CI</FONT>>];
+        d2 [label=<<B>2. Terraform</B><BR/><FONT POINT-SIZE="11">init → plan → apply</FONT>>, color="#7B42BC"];
+        d3 [label=<<B>3. Ansible</B><BR/><FONT POINT-SIZE="11">install Docker<BR/>pull images, compose up</FONT>>, color="#EE0000"];
+        d4 [label=<<B>4. Verify</B><BR/><FONT POINT-SIZE="11">http://VM-IP/api/health</FONT>>];
+        d1 -> d2 -> d3 -> d4;
+        {rank=same; d1; d2; d3; d4;}
+    }
+
+    subgraph cluster_azure {
+        label=<<B>Microsoft Azure (Student subscription)</B>>; fontsize=16; style="rounded,filled"; fillcolor="#FFF8E1"; color="#0078D4"; penwidth=2; margin=16;
+        node [fillcolor="white", color="#0078D4"];
+        net [label=<<B>Network</B><BR/><FONT POINT-SIZE="11">VNet · Subnet · NSG (22, 80)<BR/>Static Public IP</FONT>>];
+        subgraph cluster_vm {
+            label=<<B>Ubuntu 24.04 VM</B>>; fontsize=13; style="rounded,dashed"; color="#0078D4"; fillcolor="#FFFDF5"; margin=12;
+            fe [label=<<B>frontend</B><BR/><FONT POINT-SIZE="11">Nginx :80</FONT>>];
+            be [label=<<B>backend</B><BR/><FONT POINT-SIZE="11">Express :5000</FONT>>];
+            db [label=<<B>MySQL 8.4</B><BR/><FONT POINT-SIZE="11">persistent volume</FONT>>, shape=cylinder];
+            fe -> be [label="/api, /socket.io"];
+            be -> db;
+            {rank=same; fe; be; db;}
+        }
+        net -> fe [style=dashed, arrowhead=none];
+        {rank=same; net; fe;}
+    }
+
+    user [label=<<B>Users</B><BR/><FONT POINT-SIZE="11">browser http://VM-IP</FONT>>, shape=ellipse, fillcolor="#FCE4EC", color="#D81B60"];
+
+    dev -> github [label="push"];
+    {rank=same; dev; github;}
+    github -> c1 [label="webhook / poll"];
+    c5 -> hub [label="docker push", color="#0288D1"];
+    c5 -> d1 [label="triggers CD", style=dashed, color="#43A047"];
+    d2 -> net [label="provisions", color="#7B42BC"];
+    d3 -> fe [label="SSH deploy", color="#EE0000"];
+    hub -> fe [label="docker pull", style=dashed, color="#0288D1"];
+    user -> fe [label="HTTP :80", color="#D81B60"];
+}
