@@ -201,68 +201,41 @@ exit 1
                     echo "PASS: Main revision verified"
                 '''
 
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-creds',
-                    usernameVariable: 'REGISTRY_USER',
-                    passwordVariable: 'REGISTRY_TOKEN'
-                )]) {
-
-                    sh '''#!/usr/bin/env bash
-set +x
-set -Eeuo pipefail
-
-read -r REVISION TAG FRONTEND_ID BACKEND_ID \
-    < release-candidate.tsv
-
-test "$REVISION" = "$(git rev-parse HEAD)"
-
-export PUBLISH_IMAGES=1
-
-export RELEASE_MANIFEST="$PWD/release.tsv"
-
-bash scripts/publish-images.sh \
-    "$REVISION" \
-    "$TAG" \
-    "$FRONTEND_ID" \
-    "$BACKEND_ID"
-'''
-                }
-
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-creds',
-                    usernameVariable: 'REGISTRY_USER',
-                    passwordVariable: 'REGISTRY_TOKEN'
-                )]) {
-
-                    sh '''#!/usr/bin/env bash
-set +x
+                // Uses the Docker Hub login saved on the agent with "docker login"
+                // (run once in a terminal as the agent user), so no Jenkins credential is needed.
+                sh '''#!/usr/bin/env bash
 set -Eeuo pipefail
 
 read -r REVISION TAG FRONTEND_ID BACKEND_ID < release-candidate.tsv
 
-SOURCE="relieflink-release-database:$TAG"
-TARGET="docker.io/${REGISTRY_NAMESPACE}/relieflink-devops-database:$TAG"
+test "$REVISION" = "$(git rev-parse HEAD)"
 
-ENDPOINT="$(docker context inspect rootless --format '{{.Endpoints.docker.Host}}')"
-CFG="$(mktemp -d)"
-trap 'rm -rf "$CFG"' EXIT
-printf '{}\\n' > "$CFG/config.json"
+PUBLISH_IMAGES=0 bash scripts/publish-images.sh "$REVISION" "$TAG" "$FRONTEND_ID" "$BACKEND_ID"
 
-dk() { docker --config "$CFG" --host "$ENDPOINT" "$@"; }
+printf 'component\\trevision\\ttag\\timage_reference\\n' > release.tsv
 
-echo "========== PUBLISHING database =========="
+for SERVICE in frontend backend database; do
 
-printf '%s' "$REGISTRY_TOKEN" | dk login docker.io --username "$REGISTRY_USER" --password-stdin
-unset REGISTRY_TOKEN
+    SOURCE="relieflink-release-${SERVICE}:${TAG}"
+    TARGET="docker.io/${REGISTRY_NAMESPACE}/relieflink-devops-${SERVICE}:${TAG}"
 
-dk tag "$SOURCE" "$TARGET"
-dk push "$TARGET"
+    echo "========== PUBLISHING $SERVICE =========="
 
-printf 'database\\t%s\\t%s\\t%s\\n' "$REVISION" "$TAG" "$TARGET" >> release.tsv
+    docker image inspect "$SOURCE" >/dev/null
 
-echo "PASS: Database image published as $TARGET"
+    docker tag "$SOURCE" "$TARGET"
+
+    if ! docker push "$TARGET"; then
+        echo "FAIL: Push denied. Run 'docker login -u $REGISTRY_NAMESPACE' once in a terminal as $(whoami)."
+        exit 1
+    fi
+
+    printf '%s\\t%s\\t%s\\t%s\\n' "$SERVICE" "$REVISION" "$TAG" "$TARGET" >> release.tsv
+
+    echo "PASS: $SERVICE published as $TARGET"
+
+done
 '''
-                }
 
                 archiveArtifacts(
                     artifacts: 'release.tsv',
